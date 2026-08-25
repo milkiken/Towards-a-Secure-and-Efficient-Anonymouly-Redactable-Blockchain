@@ -1,0 +1,483 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"fmt"
+	"math/big"
+	"strings"
+
+	"github.com/fentec-project/gofe/abe"
+)
+
+// ChamHash 变色龙哈希结构体
+type ChamHash struct{}
+
+// HashResult 哈希结果
+type HashResult struct {
+	H      *big.Int
+	R      *big.Int
+	N1     *big.Int
+	E      *big.Int
+	P1     *big.Int // 存储临时陷门
+	Q1     *big.Int // 存储临时陷门
+	Cipher *Ciphertext
+}
+
+// Ciphertext 密文结构
+type Ciphertext struct {
+	RKC *abe.MAABECipher
+	EC  []byte
+}
+
+// KeyPair 密钥对
+type KeyPair struct {
+	PK *PublicKey
+	SK *SecretKey
+}
+
+// PublicKey 公钥
+type PublicKey struct {
+	N        *big.Int
+	PhiN     *big.Int
+	SecParam int
+}
+
+// SecretKey 私钥
+type SecretKey struct {
+	P *big.Int
+	Q *big.Int
+}
+
+// NewChamHash 创建新的变色龙哈希实例
+func NewChamHash() *ChamHash {
+	return &ChamHash{}
+}
+
+// Keygen 生成密钥对
+func (ch *ChamHash) Keygen(secParam int) (*KeyPair, error) {
+	var p, q *big.Int
+	var err error
+
+	for {
+		p, err = rand.Prime(rand.Reader, secParam/2)
+		if err != nil {
+			return nil, err
+		}
+
+		q, err = rand.Prime(rand.Reader, secParam/2)
+		if err != nil {
+			return nil, err
+		}
+
+		if p.Cmp(q) != 0 {
+			break
+		}
+	}
+
+	N := new(big.Int).Mul(p, q)
+	phiN := new(big.Int).Sub(N, new(big.Int).Add(p, q))
+	phiN.Add(phiN, big.NewInt(1))
+
+	pk := &PublicKey{
+		N:        N,
+		PhiN:     phiN,
+		SecParam: secParam,
+	}
+
+	sk := &SecretKey{
+		P: p,
+		Q: q,
+	}
+
+	return &KeyPair{PK: pk, SK: sk}, nil
+}
+
+// Hash 生成变色龙哈希
+func (ch *ChamHash) Hash(pk *PublicKey, message []byte) (*HashResult, error) {
+	// 生成临时陷门 p1, q1
+	var p1, q1 *big.Int
+	var err error
+
+	for {
+		p1, err = rand.Prime(rand.Reader, 256) // 使用固定长度
+		if err != nil {
+			return nil, err
+		}
+
+		q1, err = rand.Prime(rand.Reader, 256)
+		if err != nil {
+			return nil, err
+		}
+
+		if p1.Cmp(q1) != 0 {
+			// 检查是否与N互质
+			N1 := new(big.Int).Mul(p1, q1)
+			gcd := new(big.Int).GCD(nil, nil, N1, pk.N)
+			if gcd.Cmp(big.NewInt(1)) == 0 {
+				break
+			}
+		}
+	}
+
+	N1 := new(big.Int).Mul(p1, q1)
+	phiN1 := new(big.Int).Sub(N1, new(big.Int).Add(p1, q1))
+	phiN1.Add(phiN1, big.NewInt(1))
+
+	// 计算 φ(N*N1)
+	phiNN1 := new(big.Int).Mul(pk.PhiN, phiN1)
+
+	// 选择 e，使得 gcd(e, φ(NN1)) = 1
+	var e *big.Int
+	for {
+		e, err = rand.Int(rand.Reader, phiNN1)
+		if err != nil {
+			return nil, err
+		}
+
+		if e.Cmp(big.NewInt(0)) == 0 {
+			continue
+		}
+
+		gcd := new(big.Int).GCD(nil, nil, e, phiNN1)
+		if gcd.Cmp(big.NewInt(1)) == 0 {
+			break
+		}
+	}
+
+	// 生成随机数 r
+	NN1 := new(big.Int).Mul(pk.N, N1)
+	r, err := rand.Int(rand.Reader, NN1)
+	if err != nil {
+		return nil, err
+	}
+
+	// 计算哈希值
+	hash := sha256.Sum256(message)
+	M := new(big.Int).SetBytes(hash[:])
+
+	// 计算 h = hash(M) * r^e mod (N*N1)
+	rExpE := new(big.Int).Exp(r, e, NN1)
+	h := new(big.Int).Mul(M, rExpE)
+	h.Mod(h, NN1)
+
+	return &HashResult{
+		H:  h,
+		R:  r,
+		N1: N1,
+		E:  e,
+		P1: p1,
+		Q1: q1,
+	}, nil
+}
+
+// HashCheck 验证哈希
+func (ch *ChamHash) HashCheck(pk *PublicKey, message []byte, hr *HashResult) bool {
+	hash := sha256.Sum256(message)
+	M := new(big.Int).SetBytes(hash[:])
+
+	NN1 := new(big.Int).Mul(pk.N, hr.N1)
+	rExpE := new(big.Int).Exp(hr.R, hr.E, NN1)
+	h1 := new(big.Int).Mul(M, rExpE)
+	h1.Mod(h1, NN1)
+
+	return h1.Cmp(hr.H) == 0
+}
+
+// Collision 生成碰撞
+func (ch *ChamHash) Collision(pk *PublicKey, oldMsg, newMsg []byte, hr *HashResult) (*big.Int, error) {
+	// 计算 φ(N1)
+	phiN1 := new(big.Int).Sub(hr.N1, new(big.Int).Add(hr.P1, hr.Q1))
+	phiN1.Add(phiN1, big.NewInt(1))
+
+	// 计算 φ(N*N1)
+	phiNN1 := new(big.Int).Mul(pk.PhiN, phiN1)
+
+	// 计算 d = e^{-1} mod φ(NN1)
+	d := new(big.Int).ModInverse(hr.E, phiNN1)
+	if d == nil {
+		return nil, fmt.Errorf("无法计算模逆元")
+	}
+
+	// 计算新旧消息的哈希
+	oldHash := sha256.Sum256(oldMsg)
+	oldM := new(big.Int).SetBytes(oldHash[:])
+
+	newHash := sha256.Sum256(newMsg)
+	newM := new(big.Int).SetBytes(newHash[:])
+
+	NN1 := new(big.Int).Mul(pk.N, hr.N1)
+
+	// 验证原哈希是否正确
+	rExpE := new(big.Int).Exp(hr.R, hr.E, NN1)
+	calculatedH := new(big.Int).Mul(oldM, rExpE)
+	calculatedH.Mod(calculatedH, NN1)
+
+	if calculatedH.Cmp(hr.H) != 0 {
+		return nil, fmt.Errorf("原哈希验证失败")
+	}
+
+	// 计算 r1 = (h * newM^{-1})^d mod (N*N1)
+	newMInv := new(big.Int).ModInverse(newM, NN1)
+	if newMInv == nil {
+		return nil, fmt.Errorf("无法计算新消息的模逆元")
+	}
+
+	temp := new(big.Int).Mul(hr.H, newMInv)
+	temp.Mod(temp, NN1)
+	r1 := new(big.Int).Exp(temp, d, NN1)
+
+	// 验证新哈希
+	newRExpE := new(big.Int).Exp(r1, hr.E, NN1)
+	newCalculatedH := new(big.Int).Mul(newM, newRExpE)
+	newCalculatedH.Mod(newCalculatedH, NN1)
+
+	if newCalculatedH.Cmp(hr.H) != 0 {
+		return nil, fmt.Errorf("新哈希验证失败")
+	}
+
+	return r1, nil
+}
+
+// MAPCH 主结构
+type MAPCH struct {
+	MAABE       *abe.MAABE
+	ChamHash    *ChamHash
+	PublicKeys  map[string]*abe.MAABEPubKey
+	Authorities map[string]*abe.MAABEAuth
+	KeyPair     *KeyPair
+}
+
+// NewMAPCH 创建新的MAPCH实例
+func NewMAPCH() *MAPCH {
+	return &MAPCH{
+		MAABE:       abe.NewMAABE(),
+		ChamHash:    NewChamHash(),
+		PublicKeys:  make(map[string]*abe.MAABEPubKey),
+		Authorities: make(map[string]*abe.MAABEAuth),
+	}
+}
+
+// Setup 初始化系统
+func (m *MAPCH) Setup(secParam int) error {
+	keyPair, err := m.ChamHash.Keygen(secParam)
+	if err != nil {
+		return err
+	}
+	m.KeyPair = keyPair
+	return nil
+}
+
+// AddAuthority 添加授权机构
+func (m *MAPCH) AddAuthority(authName string, attributes []string) error {
+	auth, err := m.MAABE.NewMAABEAuth(authName, attributes)
+	if err != nil {
+		return err
+	}
+	m.PublicKeys[authName] = auth.PubKeys()
+	m.Authorities[authName] = auth
+	return nil
+}
+
+// GenerateUserKeys 生成用户密钥
+func (m *MAPCH) GenerateUserKeys(gid string, authAttributes map[string][]string) ([]*abe.MAABEKey, error) {
+	var allKeys []*abe.MAABEKey
+
+	for authName, attributes := range authAttributes {
+		auth, exists := m.Authorities[authName]
+		if !exists {
+			return nil, fmt.Errorf("授权机构 %s 不存在", authName)
+		}
+
+		keys, err := auth.GenerateAttribKeys(gid, attributes)
+		if err != nil {
+			return nil, err
+		}
+		allKeys = append(allKeys, keys...)
+	}
+
+	return allKeys, nil
+}
+
+// HashWithPolicy 带策略的哈希
+func (m *MAPCH) HashWithPolicy(message, policy string) (*HashResult, error) {
+	// 生成变色龙哈希
+	hr, err := m.ChamHash.Hash(m.KeyPair.PK, []byte(message))
+	if err != nil {
+		return nil, err
+	}
+
+	// 转换策略为MSP
+	msp, err := abe.BooleanToMSP(policy, false)
+	if err != nil {
+		return nil, err
+	}
+
+	// 收集所有公钥
+	var pks []*abe.MAABEPubKey
+	for _, pk := range m.PublicKeys {
+		pks = append(pks, pk)
+	}
+
+	// 加密临时陷门
+	etd := fmt.Sprintf("%s|%s", hr.P1.String(), hr.Q1.String())
+	ct, err := m.MAABE.Encrypt(etd, msp, pks)
+	if err != nil {
+		return nil, err
+	}
+
+	hr.Cipher = &Ciphertext{
+		RKC: ct,
+		EC:  []byte(etd), // 简化实现
+	}
+
+	return hr, nil
+}
+
+// VerifyHash 验证哈希
+func (m *MAPCH) VerifyHash(message string, hr *HashResult) bool {
+	return m.ChamHash.HashCheck(m.KeyPair.PK, []byte(message), hr)
+}
+
+// GenerateCollision 生成碰撞
+func (m *MAPCH) GenerateCollision(oldMsg, newMsg string, hr *HashResult, userKeys []*abe.MAABEKey) (*HashResult, error) {
+	// 解密MAABE密文获取临时陷门
+	etd, err := m.MAABE.Decrypt(hr.Cipher.RKC, userKeys)
+	if err != nil {
+		return nil, fmt.Errorf("MAABE解密失败: %v", err)
+	}
+
+	// 解析临时陷门
+	parts := strings.Split(etd, "|")
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("无效的临时陷门格式: %s", etd)
+	}
+
+	p1, success := new(big.Int).SetString(parts[0], 10)
+	if !success {
+		return nil, fmt.Errorf("解析p1失败")
+	}
+
+	q1, success := new(big.Int).SetString(parts[1], 10)
+	if !success {
+		return nil, fmt.Errorf("解析q1失败")
+	}
+
+	// 设置临时陷门
+	hr.P1 = p1
+	hr.Q1 = q1
+
+	// 生成碰撞
+	r1, err := m.ChamHash.Collision(m.KeyPair.PK, []byte(oldMsg), []byte(newMsg), hr)
+	if err != nil {
+		return nil, fmt.Errorf("碰撞生成失败: %v", err)
+	}
+
+	// 创建新的哈希结果
+	newHr := &HashResult{
+		H:      hr.H,
+		R:      r1,
+		N1:     hr.N1,
+		E:      hr.E,
+		P1:     hr.P1,
+		Q1:     hr.Q1,
+		Cipher: hr.Cipher,
+	}
+
+	return newHr, nil
+}
+
+func main() {
+	policy := "((university:exam01 AND auth2:exam01) OR (university:exam02 AND auth2:exam02))"
+	attributes1 := []string{"university:exam01", "university:exam02"}
+	attributes2 := []string{"auth2:exam01", "auth2:exam02"}
+	msg := "Hello World"
+
+	// 创建MAPCH实例
+	mapch := NewMAPCH()
+
+	// 初始化系统
+	err := mapch.Setup(1024)
+	if err != nil {
+		fmt.Printf("初始化失败: %v\n", err)
+		return
+	}
+
+	// 添加授权机构
+	err = mapch.AddAuthority("university", attributes1)
+	if err != nil {
+		fmt.Printf("添加授权机构失败: %v\n", err)
+		return
+	}
+
+	err = mapch.AddAuthority("auth2", attributes2)
+	if err != nil {
+		fmt.Printf("添加授权机构失败: %v\n", err)
+		return
+	}
+
+	fmt.Printf("Message: %s\nPolicy: %s\n", msg, policy)
+	fmt.Printf("Attributes1: %v\nAttributes2: %v\n\n", attributes1, attributes2)
+
+	// 生成带策略的哈希
+	hr, err := mapch.HashWithPolicy(msg, policy)
+	if err != nil {
+		fmt.Printf("哈希生成失败: %v\n", err)
+		return
+	}
+
+	fmt.Printf("哈希生成成功: H=%s\n", hr.H.String()[:20]+"...")
+	fmt.Printf("使用的临时陷门: p1=%s, q1=%s\n", hr.P1.String()[:10]+"...", hr.Q1.String()[:10]+"...")
+
+	// 验证哈希
+	valid := mapch.VerifyHash(msg, hr)
+	fmt.Printf("哈希验证结果: %v\n", valid)
+
+	if !valid {
+		fmt.Println("初始哈希验证失败，程序退出")
+		return
+	}
+
+	// 生成用户密钥
+	authAttributes := map[string][]string{
+		"university": attributes1,
+		"auth2":      attributes2,
+	}
+
+	userKeys, err := mapch.GenerateUserKeys("user1", authAttributes)
+	if err != nil {
+		fmt.Printf("用户密钥生成失败: %v\n", err)
+		return
+	}
+
+	fmt.Printf("生成的用户密钥数量: %d\n", len(userKeys))
+
+	// 生成碰撞
+	newMsg := "Hello Modified World"
+	fmt.Printf("\n生成碰撞: '%s' -> '%s'\n", msg, newMsg)
+
+	newHr, err := mapch.GenerateCollision(msg, newMsg, hr, userKeys)
+	if err != nil {
+		fmt.Printf("碰撞生成失败: %v\n", err)
+		return
+	}
+
+	// 验证新哈希
+	newValid := mapch.VerifyHash(newMsg, newHr)
+	fmt.Printf("新哈希验证结果: %v\n", newValid)
+
+	if newValid {
+		fmt.Println("碰撞生成成功！")
+		fmt.Printf("原消息: %s\n", msg)
+		fmt.Printf("新消息: %s\n", newMsg)
+		fmt.Printf("哈希值保持不变: %s\n", hr.H.String())
+		fmt.Printf("原随机数: %s\n", hr.R.String())
+		fmt.Printf("新随机数: %s\n", newHr.R.String())
+	} else {
+		fmt.Println("碰撞生成失败")
+		// 调试信息
+		fmt.Printf("调试信息:\n")
+		fmt.Printf("原消息哈希验证: %v\n", mapch.VerifyHash(msg, hr))
+		fmt.Printf("新消息哈希验证: %v\n", mapch.VerifyHash(newMsg, newHr))
+	}
+}

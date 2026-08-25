@@ -1,0 +1,72 @@
+[
+  {
+    "attr_count": 5,
+    "encrypt_time_ms": 16.161062,
+    "decrypt_time_ms": 16.718051000000003,
+    "total_time_ms": 32.879113000000004,
+    "success": true
+  },
+  {
+    "attr_count": 10,
+    "encrypt_time_ms": 30.016004,
+    "decrypt_time_ms": 27.757673999999998,
+    "total_time_ms": 57.773678,
+    "success": true
+  },
+  {
+    "attr_count": 15,
+    "encrypt_time_ms": 35.829060000000005,
+    "decrypt_time_ms": 33.122840000000004,
+    "total_time_ms": 68.95190000000001,
+    "success": true
+  },
+  {
+    "attr_count": 20,
+    "encrypt_time_ms": 48.900641,
+    "decrypt_time_ms": 44.625689,
+    "total_time_ms": 93.52633,
+    "success": true
+  },
+  {
+    "attr_count": 25,
+    "encrypt_time_ms": 57.006461,
+    "decrypt_time_ms": 51.503377,
+    "total_time_ms": 108.509838,
+    "success": true
+  },
+  {
+    "attr_count": 30,
+    "encrypt_time_ms": 70.294116,
+    "decrypt_time_ms": 62.920008,
+    "total_time_ms": 133.214124,
+    "success": true
+  },
+  {
+    "attr_count": 35,
+    "encrypt_time_ms": 78.702472,
+    "decrypt_time_ms": 69.817299,
+    "total_time_ms": 148.519771,
+    "success": true
+  },
+  {
+    "attr_count": 40,
+    "encrypt_time_ms": 89.152415,
+    "decrypt_time_ms": 74.58456600000001,
+    "total_time_ms": 163.73698100000001,
+    "success": true
+  },
+  {
+    "attr_count": 45,
+    "encrypt_time_ms": 96.505958,
+    "decrypt_time_ms": 82.705098,
+    "total_time_ms": 179.211056,
+    "success": true
+  },
+  {
+    "attr_count": 50,
+    "encrypt_time_ms": 107.288597,
+    "decrypt_time_ms": 88.908075,
+    "total_time_ms": 196.19667199999998,
+    "success": true
+  }
+]

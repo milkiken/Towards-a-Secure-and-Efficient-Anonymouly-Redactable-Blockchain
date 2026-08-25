@@ -1,0 +1,33 @@
+[
+  {
+    "ring_size": 2,
+    "sign_time_ms": 2.925412,
+    "verify_time_ms": 3.702069
+  },
+  {
+    "ring_size": 3,
+    "sign_time_ms": 4.309604,
+    "verify_time_ms": 4.830562
+  },
+  {
+    "ring_size": 5,
+    "sign_time_ms": 8.925318,
+    "verify_time_ms": 8.083687
+  },
+  {
+    "ring_size": 7,
+    "sign_time_ms": 11.242388,
+    "verify_time_ms": 11.412418
+  },
+  {
+    "ring_size": 9,
+    "sign_time_ms": 14.191004,
+    "verify_time_ms": 14.099556
+  },
+  {
+    "ring_size": 11,
+    "sign_time_ms": 16.620884,
+    "verify_time_ms": 16.507466
+  }
+]
+

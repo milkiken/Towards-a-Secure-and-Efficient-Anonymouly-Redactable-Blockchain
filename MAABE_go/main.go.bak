@@ -1,0 +1,80 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/fentec-project/gofe/abe"
+)
+
+func main() {
+	policy := "((university:exam01 AND auth2:exam01) OR (university:exam02 AND auth2:exam02))"
+
+	attributes1 := "university:exam01 university:exam02"
+	attributes2 := "auth2:exam01 auth2:exam02"
+	msg := "Hello"
+
+	argCount := len(os.Args[1:])
+
+	if argCount > 0 {
+		msg = (os.Args[1])
+	}
+	if argCount > 1 {
+		policy = (os.Args[2])
+	}
+	if argCount > 2 {
+		attributes1 = (os.Args[3])
+	}
+	if argCount > 3 {
+		attributes2 = (os.Args[4])
+	}
+
+	a := abe.NewMAABE()
+
+	// create three authorities, each with two attributes
+	attribs1 := strings.Split(attributes1, " ")
+	attribs2 := strings.Split(attributes2, " ")
+
+	fmt.Printf("Attributes1: %v\nAttributes2: %v\nPolicy %v\n\n", attributes1, attributes2, policy)
+
+	university, err := a.NewMAABEAuth("university", attribs1)
+	college, err := a.NewMAABEAuth("college", attribs2)
+	if err != nil {
+		fmt.Printf("Failed generation authority %s: %v\n", "university", err)
+	}
+
+	// create a msp struct out of the boolean formula
+	msp, err := abe.BooleanToMSP(policy, false)
+	if err != nil {
+		fmt.Printf("Failed to generate the policy: %v\n", err)
+	}
+
+	// define the set of all public keys we use
+	pks := []*abe.MAABEPubKey{university.PubKeys(), college.PubKeys()}
+
+	// encrypt the message with the decryption policy in msp
+	ct, err := a.Encrypt(msg, msp, pks)
+	if err != nil {
+		fmt.Printf("Failed to encrypt: %v\n", err)
+	}
+
+	// choose a single user's Global ID
+	gid := "Education"
+
+	// authority 1 issues keys to user
+	keys1, err := university.GenerateAttribKeys(gid, attribs1)
+	key11 := keys1[0]
+	keys2, err := college.GenerateAttribKeys(gid, attribs2)
+	key21 := keys2[0]
+
+	ks1 := []*abe.MAABEKey{key11, key21} // ok
+
+	// try to decrypt all messages
+	msgRecovered, err := a.Decrypt(ct, ks1)
+	if err != nil {
+		fmt.Printf("Error decrypting with keyset 1: %v\n", err)
+	}
+
+	fmt.Printf("Message: %v\nRecovered %v", msg, msgRecovered)
+}
